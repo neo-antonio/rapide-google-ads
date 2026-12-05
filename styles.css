@@ -239,6 +239,8 @@ main { padding: 28px 32px 64px; max-width: 1560px; margin: 0 auto; }
   animation: rise .4s var(--ease) both;
 }
 .banner.error { background: var(--err-bg); color: var(--err-ink); }
+.banner.success { background: #e6f4ea; color: #1e6b3a; }
+[data-theme="dark"] .banner.success { background: #0f2a1a; color: #6fd08a; }
 
 /* Scorecards */
 .cards {

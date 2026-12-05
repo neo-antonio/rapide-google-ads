@@ -227,19 +227,19 @@
     this.detail = detail || '';
   }
 
-  function fetchData(token) {
+  function fetchData(token, action, timeoutMs) {
     if (!CONFIG.WEB_APP_URL || CONFIG.WEB_APP_URL.indexOf('PASTE_') === 0) {
       return Promise.reject(new ApiError('config', 'The dashboard has no data source yet.',
         'Set WEB_APP_URL at the top of app.js to your Apps Script Web app URL.'));
     }
     var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, CONFIG.TIMEOUT_MS);
+    var timer = setTimeout(function () { ctrl.abort(); }, timeoutMs || CONFIG.TIMEOUT_MS);
 
     return fetch(CONFIG.WEB_APP_URL, {
       method: 'POST',
       // text/plain avoids a CORS preflight, which Apps Script can't answer
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ token: token }),
+      body: JSON.stringify(action ? { token: token, action: action } : { token: token }),
       redirect: 'follow',
       signal: ctrl.signal
     }).then(function (res) {
@@ -325,6 +325,33 @@
     }).then(function () {
       b.disabled = false;
       b.textContent = 'Refresh';
+    });
+  }
+
+  function updateFromAds() {
+    var b = $('#updateBtn');
+    b.disabled = true;
+    b.textContent = 'Updating…';
+    $('#banner').hidden = true;
+    fetchData(state.token, 'sync', 120000).then(function (json) {
+      loadRows(json);
+      syncFilterOptions();
+      render();
+      var s = json.sync || {};
+      var bn = $('#banner');
+      bn.className = 'banner success';
+      bn.textContent = 'Daily tab updated: ' + (s.added || 0) + ' new row' + (s.added === 1 ? '' : 's') +
+        ' added, ' + (s.updated || 0) + ' updated, ' + (s.unchanged || 0) + ' unchanged.';
+      bn.hidden = false;
+    }).catch(function (err) {
+      if (err.kind === 'token') { signOut('The token is no longer valid. Sign in again.'); return; }
+      var bn = $('#banner');
+      bn.className = 'banner error';
+      bn.textContent = 'Update failed: ' + err.message + (err.detail ? ' ' + err.detail : '');
+      bn.hidden = false;
+    }).then(function () {
+      b.disabled = false;
+      b.textContent = 'Update';
     });
   }
 
@@ -465,6 +492,7 @@
     });
 
     $('#refresh').addEventListener('click', refresh);
+    $('#updateBtn').addEventListener('click', updateFromAds);
     $('#signout').addEventListener('click', function () { signOut(); });
 
     $('#bdBy').addEventListener('click', function (e) {
