@@ -342,6 +342,11 @@
       bn.className = 'banner success';
       bn.textContent = 'Daily tab updated: ' + (s.added || 0) + ' new row' + (s.added === 1 ? '' : 's') +
         ' added, ' + (s.updated || 0) + ' updated, ' + (s.unchanged || 0) + ' unchanged.';
+      if (s.skipped) {
+        bn.className = 'banner';
+        bn.textContent += ' Skipped ' + s.skipped + ' row' + (s.skipped === 1 ? '' : 's') +
+          ' with names Daily does not use (' + (s.skippedNames || []).join('; ') + '). Add them to the alias list in Code.gs.';
+      }
       bn.hidden = false;
     }).catch(function (err) {
       if (err.kind === 'token') { signOut('The token is no longer valid. Sign in again.'); return; }
@@ -454,6 +459,7 @@
     buildBdMetricOptions();
     syncFilterOptions();
     syncInputs();
+    ['#fCampaign', '#fAdGroup', '#fRange', '#fCompare', '#bdMetric'].forEach(function (q) { skinSelect($(q)); });
 
     $('#fCampaign').addEventListener('change', function (e) {
       state.campaign = e.target.value;
@@ -645,21 +651,102 @@
       { key: 'convValue', label: 'Conversion value', type: 'line', color: COLORS.orange },
       { key: 'roas',      label: 'ROAS',             type: 'bar',  color: COLORS.blue }] }
   ];
-  var VIEWS = [['day', 'Daily'], ['week', 'Weekly'], ['month', 'Monthly'], ['all', 'All time']];
 
-  function buildChartCards() {
-    var wrap = $('#charts');
-    wrap.innerHTML = '';
-    CHARTS.forEach(function (def) {
-      state.chartView[def.id] = 'day';
-      state.chartSel[def.id] = def.pick === 'mode' ? def.def : def.def.slice();
+  /* ---------- Saved chart choices ----------
+     CS.sel    chosen metrics / mode per built-in chart
+     CS.view   detail level per chart: 'day' | 'week' | 'month' (missing = automatic)
+     CS.all    charts switched to "All time"
+     CS.type   bar / line overrides per chart and metric
+     CS.custom the custom charts: { id, title, series: [{ key, type }], stacked } */
+  var CHARTS_KEY = 'rapide_dashboard_charts';
+  var LV = ['day', 'week', 'month'];
+  var LNAME = { day: 'Daily', week: 'Weekly', month: 'Monthly' };
+  var CUSTOM_COLORS = [COLORS.vermilion, COLORS.blue, COLORS.orange];
+  var CUSTOM_SLOTS = 3;
+  var CUSTOM_ORDER = CARD_ORDER.concat(['totalBookings', 'ctr', 'cpc']);
+  var BAR_BY_DEFAULT = ['cost', 'impressions', 'clicks', 'pageViews', 'getEstimate', 'addToCart', 'checkout',
+                        'bookings', 'freeBookings', 'totalBookings', 'convValue'];
+  var GEAR_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 
-      var card = el('div', 'chart-card');
-      card.id = 'cc-' + def.id;
-      var head = el('div', 'chart-head');
-      head.appendChild(el('h3', null, esc(def.title)));
+  function defaultType(k) { return BAR_BY_DEFAULT.indexOf(k) >= 0 ? 'bar' : 'line'; }
+  function validCustom(c) {
+    return !!(c && typeof c.id === 'string' && Array.isArray(c.series) && c.series.length &&
+      c.series.every(function (s) { return s && M[s.key] && (s.type === 'bar' || s.type === 'line'); }));
+  }
+  function loadCharts() {
+    var o = {};
+    try { o = JSON.parse(localStorage.getItem(CHARTS_KEY) || '{}') || {}; } catch (e) { o = {}; }
+    var cs = { sel: {}, view: {}, all: {}, type: {}, custom: [] };
+    ['sel', 'view', 'all', 'type'].forEach(function (k) {
+      if (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k])) cs[k] = o[k];
+    });
+    if (Array.isArray(o.custom)) cs.custom = o.custom.filter(validCustom).slice(0, 24);
+    return cs;
+  }
+  function saveCharts() {
+    try { localStorage.setItem(CHARTS_KEY, JSON.stringify(CS)); } catch (e) { /* storage unavailable */ }
+  }
+  var CS = loadCharts();
+  state.chartView = CS.view;
+  state.chartSel = CS.sel;
 
-      // metric / mode chips
+  function customDef(c) { return { id: c.id, title: c.title, pick: 'custom', custom: true, cfg: c }; }
+  function allDefs() { return CHARTS.concat(CS.custom.map(customDef)); }
+  function findDef(id) { return allDefs().filter(function (d) { return d.id === id; })[0]; }
+
+  /** Saved metric choice for a built-in chart, checked against what the chart offers */
+  function normaliseSel(def) {
+    var s = CS.sel[def.id];
+    if (def.pick === 'mode') {
+      CS.sel[def.id] = def.modes.some(function (m) { return m.id === s; }) ? s : def.def;
+    } else {
+      var keys = def.metrics.map(function (m) { return m.key; });
+      s = Array.isArray(s) ? s.filter(function (k, i) { return keys.indexOf(k) >= 0 && s.indexOf(k) === i; }).slice(0, def.max) : [];
+      CS.sel[def.id] = s.length ? s : def.def.slice();
+    }
+  }
+
+  /* ---------- Detail level (drill up / drill down) ---------- */
+  function rangeFor(def) { return CS.all[def.id] ? { s: state.dataMin, e: state.dataMax } : ctx.range; }
+  function isManual(def) { return LV.indexOf(CS.view[def.id]) >= 0; }
+  /** Automatic detail: daily up to ~2 months, weekly up to ~6.5 months, monthly beyond */
+  function levelFor(def) {
+    if (isManual(def)) return CS.view[def.id];
+    var r = rangeFor(def), n = r.e - r.s + 1;
+    return n <= 62 ? 'day' : n <= 200 ? 'week' : 'month';
+  }
+  function syncDrill(card, def) {
+    var lv = levelFor(def), i = LV.indexOf(lv), manual = isManual(def), all = !!CS.all[def.id];
+    var lab = $('.dlab', card), up = $('[data-d="up"]', card), down = $('[data-d="down"]', card);
+    // levels: Daily > Weekly > Monthly > All time (all data, ignoring the date range)
+    lab.textContent = all ? 'All time' : manual ? LNAME[lv] : 'Auto';
+    lab.title = all || manual ? 'Back to automatic detail' : 'Automatic detail (' + LNAME[lv] + '), picked from the length of the date range';
+    lab.classList.toggle('auto', !manual && !all);
+    up.disabled = all;
+    up.title = all ? 'Already at the broadest level' : lv === 'month' ? 'Drill up to All time' : 'Drill up to ' + LNAME[LV[i + 1]];
+    down.disabled = !all && i <= 0;
+    down.title = all ? 'Drill down to Monthly' : down.disabled ? 'Already at the finest level' : 'Drill down to ' + LNAME[LV[i - 1]];
+  }
+
+  /* ---------- Building the chart cards ---------- */
+  function buildChartCard(def) {
+    var card = el('div', 'chart-card');
+    card.id = 'cc-' + def.id;
+    var head = el('div', 'chart-head');
+
+    var top = el('div', 'chart-title');
+    top.appendChild(el('h3', null, esc(def.title)));
+    var gear = el('button', 'gear', GEAR_SVG);
+    gear.type = 'button';
+    gear.title = 'Chart settings';
+    gear.setAttribute('aria-label', 'Settings for ' + def.title);
+    gear.setAttribute('aria-haspopup', 'dialog');
+    gear.addEventListener('click', function () { openChartForm(def.id, gear); });
+    top.appendChild(gear);
+    head.appendChild(top);
+
+    if (!def.custom) {
+      normaliseSel(def);
       var chips = el('div', 'chips');
       chips.setAttribute('role', 'group');
       chips.setAttribute('aria-label', def.title + (def.pick === 'mode' ? ' view' : ' metrics'));
@@ -673,72 +760,83 @@
         b.dataset.k = it.k;
         chips.appendChild(b);
       });
-      function syncChips() {
-        var sel = state.chartSel[def.id];
+      var syncChips = function () {
+        var sel = CS.sel[def.id];
         Array.prototype.forEach.call(chips.children, function (b) {
           var on = def.pick === 'mode' ? sel === b.dataset.k : sel.indexOf(b.dataset.k) >= 0;
           b.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
-      }
+      };
       chips.addEventListener('click', function (e) {
         var b = e.target.closest('button');
         if (!b) return;
         var k = b.dataset.k;
         if (def.pick === 'mode') {
-          state.chartSel[def.id] = k;
+          CS.sel[def.id] = k;
         } else {
-          var sel = state.chartSel[def.id], i = sel.indexOf(k);
-          if (i >= 0) { if (sel.length > 1) sel.splice(i, 1); }   // always keep one
-          else { sel.push(k); if (sel.length > def.max) sel.shift(); }  // 3rd pick replaces the oldest
+          var sel = CS.sel[def.id], i = sel.indexOf(k);
+          if (i >= 0) { if (sel.length > 1) sel.splice(i, 1); }          // always keep one
+          else { sel.push(k); if (sel.length > def.max) sel.shift(); }   // a new pick replaces the oldest
         }
+        saveCharts();
         syncChips();
         drawChart(def);
       });
       syncChips();
       head.appendChild(chips);
+    }
 
-      // time view
-      var seg = el('div', 'seg');
-      seg.setAttribute('role', 'group');
-      seg.setAttribute('aria-label', def.title + ' time view');
-      VIEWS.forEach(function (v) {
-        var b = el('button', null, v[1]);
-        b.type = 'button';
-        b.dataset.v = v[0];
-        b.setAttribute('aria-pressed', v[0] === 'day' ? 'true' : 'false');
-        seg.appendChild(b);
-      });
-      seg.addEventListener('click', function (e) {
-        var b = e.target.closest('button');
-        if (!b) return;
-        state.chartView[def.id] = b.dataset.v;
-        Array.prototype.forEach.call(seg.children, function (x) {
-          x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
-        });
-        drawChart(def);
-      });
-      head.appendChild(seg);
-      card.appendChild(head);
-      card.appendChild(el('div', 'legend'));
-      var body = el('div', 'chart-body');
-      body.appendChild(document.createElement('canvas'));
-      card.appendChild(body);
-      wrap.appendChild(card);
+    // drill: detail level, up (coarser), down (finer), all time
+    var drill = el('div', 'drill',
+      '<button type="button" class="dlab" data-d="auto"></button>' +
+      '<button type="button" data-d="up" aria-label="Drill up">▲</button>' +
+      '<button type="button" data-d="down" aria-label="Drill down">▼</button>');
+    drill.setAttribute('role', 'group');
+    drill.setAttribute('aria-label', def.title + ' detail level');
+    drill.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      var d = b.dataset.d;
+      if (d === 'auto') { delete CS.view[def.id]; delete CS.all[def.id]; }
+      else if (CS.all[def.id]) {                       // from All time, only down is possible: back to Monthly
+        delete CS.all[def.id]; CS.view[def.id] = 'month';
+      } else {
+        var i = LV.indexOf(levelFor(def)) + (d === 'up' ? 1 : -1);
+        if (i >= LV.length) { CS.all[def.id] = true; CS.view[def.id] = 'month'; }   // past Monthly = All time
+        else CS.view[def.id] = LV[Math.max(0, i)];
+      }
+      saveCharts();
+      drawChart(def);
     });
+    top.insertBefore(drill, gear);   // upper right, next to the settings gear
 
-    // 6th slot: custom chart builder (not built yet)
-    var soon = el('div', 'chart-card soon');
-    soon.id = 'cc-custom';
-    soon.innerHTML =
-      '<button type="button" class="plus" disabled aria-disabled="true" aria-label="Create a custom chart (coming soon)">' +
-      '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>' +
-      '<h3>Custom chart</h3>' +
-      '<p>Build your own bar, stacked bar, line or bar + line chart from any metric.</p>' +
-      '<span class="badge">Coming soon</span>';
-    wrap.appendChild(soon);
+    card.appendChild(head);
+    card.appendChild(el('div', 'legend'));
+    var body = el('div', 'chart-body');
+    body.appendChild(document.createElement('canvas'));
+    card.appendChild(body);
+    return card;
   }
 
-  function renderCharts() { CHARTS.forEach(drawChart); }
+  function buildChartCards() {
+    var wrap = $('#charts');
+    Object.keys(state.charts).forEach(function (k) { if (state.charts[k]) state.charts[k].destroy(); });
+    state.charts = {};
+    wrap.innerHTML = '';
+    allDefs().forEach(function (def) { wrap.appendChild(buildChartCard(def)); });
+
+    var add = el('div', 'chart-card soon');
+    add.id = 'cc-custom';
+    add.innerHTML =
+      '<button type="button" class="plus" aria-label="Create a custom chart" aria-haspopup="dialog">' +
+      '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>' +
+      '<h3>Custom chart</h3>' +
+      '<p>Build your own bar, stacked bar, line or bar + line chart from any metrics.</p>';
+    $('.plus', add).addEventListener('click', function () { openChartForm(null, this); });
+    wrap.appendChild(add);
+  }
+
+  function renderCharts() { allDefs().forEach(drawChart); }
 
   /** Split [s,e] into day / week / month buckets */
   function makeBuckets(view, s, e) {
@@ -799,22 +897,45 @@
     };
   }
 
-  /** The series currently on show for a chart, with axes assigned */
+  /** Metrics that share a kind of value (money, count, %, x) share an axis; the first different kind goes on the right */
+  function assignAxes(list, stacked) {
+    var first = list.length ? M[list[0].key].fmt : 'int';
+    return list.map(function (s) {
+      var o = {}; for (var k in s) o[k] = s[k];
+      o.axis = stacked || M[s.key].fmt === first ? 'y' : 'y1';
+      return o;
+    });
+  }
+
+  /** The series currently on show for a chart, with bar/line choices and axes applied */
   function activeSeries(def) {
-    function withAxis(s, axis) { var o = {}; for (var k in s) o[k] = s[k]; o.axis = axis; return o; }
-    if (def.pick === 'mode') {
-      var mode = def.modes.filter(function (m) { return m.id === state.chartSel[def.id]; })[0] || def.modes[0];
-      return { stacked: !!mode.stacked, series: mode.series.map(function (s) { return withAxis(s, 'y'); }) };
+    var ov = CS.type[def.id] || {};
+    function withType(s) {
+      var o = {}; for (var k in s) o[k] = s[k];
+      if (ov[s.key] === 'bar' || ov[s.key] === 'line') o.type = ov[s.key];
+      return o;
     }
-    var sel = state.chartSel[def.id];
-    var list = def.metrics.filter(function (m) { return sel.indexOf(m.key) >= 0; });
-    return { stacked: false, series: list.map(function (s, i) { return withAxis(s, i === 0 ? 'y' : 'y1'); }) };
+    if (def.pick === 'mode') {
+      var mode = def.modes.filter(function (m) { return m.id === CS.sel[def.id]; })[0] || def.modes[0];
+      return { stacked: !!mode.stacked, series: assignAxes(mode.series.map(mode.stacked ? function (s) { return s; } : withType), !!mode.stacked) };
+    }
+    if (def.pick === 'custom') {
+      var cfg = def.cfg;
+      var list = cfg.series.map(function (s, i) {
+        return { key: s.key, label: M[s.key].label, type: s.type, color: CUSTOM_COLORS[i % CUSTOM_COLORS.length] };
+      });
+      return { stacked: !!cfg.stacked, series: assignAxes(list, !!cfg.stacked) };
+    }
+    var sel = CS.sel[def.id];
+    var chosen = def.metrics.filter(function (m) { return sel.indexOf(m.key) >= 0; }).map(withType);
+    return { stacked: false, series: assignAxes(chosen, false) };
   }
 
   function drawChart(def) {
-    var card = $('#cc-' + def.id), canvas = $('canvas', card), body = $('.chart-body', card);
+    var card = $('#cc-' + def.id);
+    if (!card) return;
+    var canvas = $('canvas', card), body = $('.chart-body', card);
     var legend = $('.legend', card);
-    var view = state.chartView[def.id];
     var th = theme();
 
     if (state.charts[def.id]) { state.charts[def.id].destroy(); state.charts[def.id] = null; }
@@ -824,18 +945,23 @@
       body.appendChild(el('div', 'empty', 'Charts could not load. Check your connection and refresh the page.'));
       return;
     }
+    if (!ctx) return;
+
+    var all = !!CS.all[def.id];
+    var level = levelFor(def);
+    syncDrill(card, def);
 
     var act = activeSeries(def), series = act.series, stacked = act.stacked, solo = series.length === 1;
+    var nBars = series.filter(function (s) { return s.type === 'bar'; }).length;
 
-    var range = view === 'all' ? { s: state.dataMin, e: state.dataMax } : ctx.range;
-    var cmp = view === 'all' ? null : ctx.cmp;
-    var bView = view === 'all' ? 'week' : view;
+    var range = rangeFor(def);
+    var cmp = all ? null : ctx.cmp;
 
-    var cur = makeBuckets(bView, range.s, range.e);
+    var cur = makeBuckets(level, range.s, range.e);
     var curD = bucketData(cur);
     var prev = null, prevD = null;
     if (cmp) {
-      prev = makeBuckets(bView, cmp.s, cmp.e);
+      prev = makeBuckets(level, cmp.s, cmp.e);
       prevD = bucketData(prev);
     }
 
@@ -845,7 +971,7 @@
       lg += '<span><i class="' + (s.type === 'bar' ? 'bar' : '') + '" style="background:' + s.color + '"></i>' + esc(s.label) + '</span>';
     });
     if (cmp) lg += '<span><i class="ghost" style="background:' + COLORS.gray + '"></i>Comparison period</span>';
-    else if (view === 'all') lg += '<span>All data, date range ignored</span>';
+    else if (all) lg += '<span>All data, date range ignored</span>';
     legend.innerHTML = lg;
 
     var n = cur.length;
@@ -884,6 +1010,7 @@
         ds.borderRadius = stacked ? stackRadius(4) : 5;
         ds.borderSkipped = false;
         if (stacked) { ds.stack = 'cur'; ds.barPercentage = 0.7; ds.categoryPercentage = 0.9; ds.maxBarThickness = 26; }
+        else if (nBars > 1) { ds.grouped = true; ds.barPercentage = 0.9; ds.categoryPercentage = 0.8; ds.maxBarThickness = 22; }   // bars sit side by side
         else { ds.grouped = false; ds.barPercentage = 0.55; ds.categoryPercentage = 0.9; ds.maxBarThickness = 28; }
       }
       datasets.push(ds);
@@ -969,6 +1096,300 @@
         scales: scales
       }
     });
+  }
+
+  /* ---------- Chart settings popup: bar / line per metric, and custom charts ---------- */
+  var cf = null;   // the open popup: { node, onKey, opener }
+
+  function closeChartForm(restoreFocus) {
+    if (!cf) return;
+    closeDd();
+    document.removeEventListener('keydown', cf.onKey);
+    cf.node.remove();
+    var opener = cf.opener;
+    cf = null;
+    if (restoreFocus && opener && document.body.contains(opener)) opener.focus();
+  }
+
+  function segHtml(i, type, label) {
+    return '<span class="seg cf-seg" data-i="' + i + '" role="group" aria-label="' + esc(label) + ' drawn as">' +
+      '<button type="button" data-ty="bar" aria-pressed="' + (type === 'bar') + '">Bar</button>' +
+      '<button type="button" data-ty="line" aria-pressed="' + (type === 'line') + '">Line</button></span>';
+  }
+  /* Custom dropdown (replaces native selects).
+     - Form dropdowns: value kept in a hidden input with the same id (reading .value / 'change' work as before).
+     - Header and breakdown selects: skinSelect() keeps the real <select> hidden and mirrors it, so the rest of the app is untouched.
+     The open list is moved to <body> while open, so no sticky header, blur or scrolling popup can clip or offset it. */
+  var CHECK = '<svg class="ddk" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  var CARET = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+  function ddOptions(opts, cur) {
+    return opts.map(function (o) {
+      return '<button type="button" role="option" class="ddo' + (o[0] === cur ? ' on' : '') + (o[0] === 'none' ? ' none' : '') + '" data-v="' + esc(o[0]) + '" aria-selected="' + (o[0] === cur) + '"><span>' + esc(o[1]) + '</span>' + CHECK + '</button>';
+    }).join('');
+  }
+  function ddHtml(id, opts, val, label) {
+    var cur = opts.filter(function (o) { return o[0] === val; })[0] || opts[0];
+    return '<div class="dd">' +
+      '<input type="hidden" id="' + id + '" value="' + esc(cur[0]) + '">' +
+      '<button type="button" class="ddb" aria-haspopup="listbox" aria-expanded="false" aria-label="' + esc(label) + '"><span>' + esc(cur[1]) + '</span>' + CARET + '</button>' +
+      '<div class="ddl" role="listbox">' + ddOptions(opts, cur[0]) + '</div></div>';
+  }
+  function listOf(d) { return d._l || (d._l = d.querySelector('.ddl')); }
+  function closeDd(except) {
+    Array.prototype.forEach.call(document.querySelectorAll('.dd.open'), function (d) {
+      if (d === except) return;
+      var l = listOf(d);
+      d.classList.remove('open');
+      l.classList.remove('open');
+      d.querySelector('.ddb').setAttribute('aria-expanded', 'false');
+      setTimeout(function () { if (!d.classList.contains('open') && l.parentNode === document.body) d.appendChild(l); }, 220);
+    });
+  }
+  /** Fixed-positioned list: opens upward when there is no room below, stays inside the screen */
+  function placeDd(d) {
+    var b = d.querySelector('.ddb'), l = listOf(d), r = b.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight;
+    if (l.parentNode !== document.body) document.body.appendChild(l);
+    l._dd = d;
+    var below = vh - r.bottom - 12, above = r.top - 12;
+    var up = below < 200 && above > below, room = Math.max(120, Math.min(300, up ? above : below));
+    l.style.minWidth = r.width + 'px';
+    l.style.maxWidth = Math.min(440, vw - 24) + 'px';
+    l.style.maxHeight = room + 'px';
+    l.style.left = Math.max(12, Math.min(r.left, vw - Math.max(r.width, l.offsetWidth) - 12)) + 'px';
+    if (up) { l.style.top = 'auto'; l.style.bottom = (vh - r.top + 6) + 'px'; }
+    else { l.style.bottom = 'auto'; l.style.top = (r.bottom + 6) + 'px'; }
+    l.classList.toggle('up', up);
+  }
+  var ddWired = false;
+  function wireDd() {
+    if (ddWired) return;
+    ddWired = true;
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('.ddb'), o = e.target.closest('.ddo');
+      if (b) {
+        var d = b.parentNode, open = !d.classList.contains('open');
+        closeDd(d);
+        d.classList.toggle('open', open);
+        b.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) {
+          placeDd(d);
+          var l = listOf(d);
+          void l.offsetWidth;                       // let the browser see the closed state, so it fades in
+          l.classList.add('open');
+          var on = l.querySelector('.ddo.on');
+          if (on) l.scrollTop = Math.max(0, on.offsetTop - l.clientHeight / 2 + on.offsetHeight / 2);
+        } else closeDd();
+        return;
+      }
+      if (o) {
+        var lst = o.closest('.ddl'), dd = lst && lst._dd || o.closest('.dd');
+        if (!dd) return;
+        var sel = dd._sel, inp = sel || dd.querySelector('input'), changed = inp.value !== o.dataset.v;
+        closeDd();
+        dd.querySelector('.ddb').focus();
+        if (sel) sel.value = o.dataset.v;          // mirrored select: its value setter refreshes the dropdown
+        else {
+          Array.prototype.forEach.call(lst.querySelectorAll('.ddo'), function (x) {
+            var on = x === o; x.classList.toggle('on', on); x.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+          dd.querySelector('.ddb span').textContent = o.querySelector('span').textContent;
+          inp.value = o.dataset.v;
+        }
+        if (changed) inp.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+      }
+      closeDd();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !document.getElementById('chartModal')) closeDd();   // the chart form handles its own Esc
+    });
+    document.addEventListener('scroll', function (e) {
+      if (e.target && e.target.closest && e.target.closest('.ddl')) return;        // scrolling inside the list itself
+      closeDd();
+    }, true);
+    window.addEventListener('resize', function () { closeDd(); });
+  }
+  /** Give a native <select> the custom dropdown look; the select stays in the page (hidden) as the source of truth */
+  function skinSelect(sel) {
+    wireDd();
+    if (sel._dd) { sel._dd.sync(); return; }
+    var d = el('div', 'dd dd-sel');
+    d.innerHTML = '<button type="button" class="ddb" aria-haspopup="listbox" aria-expanded="false"><span></span>' + CARET + '</button><div class="ddl" role="listbox"></div>';
+    d._sel = sel;
+    var lab = sel.closest('label');
+    if (lab) d.querySelector('.ddb').setAttribute('aria-label', (lab.querySelector('span') || lab).textContent.trim());
+    sel.classList.add('sel-hidden');
+    sel.setAttribute('aria-hidden', 'true');
+    sel.tabIndex = -1;
+    sel.parentNode.insertBefore(d, sel.nextSibling);
+    d.sync = function () {
+      var opts = Array.prototype.map.call(sel.options, function (o) { return [o.value, o.textContent]; });
+      var cur = sel.value, hit = opts.filter(function (o) { return o[0] === cur; })[0] || opts[0];
+      d.querySelector('.ddb span').textContent = hit ? hit[1] : '';
+      listOf(d).innerHTML = ddOptions(opts, hit ? hit[0] : '');
+    };
+    // programmatic `select.value = x` (used all over the app) refreshes the dropdown too
+    var desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+    Object.defineProperty(sel, 'value', { configurable: true, get: function () { return desc.get.call(sel); }, set: function (v) { desc.set.call(sel, v); d.sync(); } });
+    new MutationObserver(function () { d.sync(); }).observe(sel, { childList: true });
+    sel._dd = d;
+    d.sync();
+  }
+
+  function segValue(node, i) {
+    var b = node.querySelector('.cf-seg[data-i="' + i + '"] button[aria-pressed="true"]');
+    return b ? b.dataset.ty : 'line';
+  }
+
+  /** Series a built-in chart lets you restyle */
+  function styleRows(def) {
+    var out = [], seen = {};
+    if (def.pick === 'mode') {
+      def.modes.forEach(function (m) {
+        if (m.stacked) return;
+        m.series.forEach(function (s) { if (!seen[s.key]) { seen[s.key] = 1; out.push(s); } });
+      });
+    } else out = def.metrics;
+    return out;
+  }
+
+  /** id = a chart's id, or null to make a new custom chart */
+  function openChartForm(id, opener) {
+    closeChartForm(false);
+    var builtIn = CHARTS.filter(function (d) { return d.id === id; })[0] || null;
+    var custom = CS.custom.filter(function (c) { return c.id === id; })[0] || null;
+    var isNew = !builtIn && !custom;
+    var h = '';
+
+    if (builtIn) {
+      var ov = CS.type[builtIn.id] || {};
+      styleRows(builtIn).forEach(function (s, i) {
+        h += '<div class="srow plain"><span class="srow-l">' + esc(s.label) + '</span>' + segHtml(i, ov[s.key] || s.type, s.label) + '</div>';
+      });
+      if (builtIn.pick === 'mode') h += '<p class="cf-hint">Paid + Free is always drawn as stacked bars.</p>';
+    } else {
+      var cfg = custom || { id: 'c' + Date.now().toString(36), title: 'Custom chart ' + (CS.custom.length + 1), series: [{ key: 'cost', type: 'bar' }], stacked: false };
+      h += '<label class="cf-field"><span>Name</span><input type="text" id="cfName" maxlength="40" value="' + esc(cfg.title) + '"></label>';
+      for (var i = 0; i < CUSTOM_SLOTS; i++) {
+        var s = cfg.series[i], opts = [];
+        if (i) opts.push(['none', 'None']);
+        CUSTOM_ORDER.forEach(function (k) { opts.push([k, M[k].label]); });
+        h += '<div class="srow"><span class="srow-n">Series ' + (i + 1) + '</span>' + ddHtml('cfm' + i, opts, s ? s.key : (i ? 'none' : 'cost'), 'Series ' + (i + 1) + ' metric') +
+          segHtml(i, s ? s.type : 'line', 'Series ' + (i + 1)) + '</div>';
+      }
+      h += '<label class="setting cf-stack" for="cfStack"><span class="setting-text"><b>Stack bars</b><small id="cfStackNote"></small></span>' +
+        '<span class="switch"><input type="checkbox" id="cfStack"' + (cfg.stacked ? ' checked' : '') + '><span class="track"></span></span></label>';
+    }
+
+    var title = builtIn ? builtIn.title + ' settings' : (isNew ? 'New custom chart' : 'Edit custom chart');
+    var note = builtIn ? 'Choose whether each metric is drawn as a bar or a line.'
+      : 'Pick up to three metrics and draw each as a bar or a line. The x axis is time; use ▲ ▼ on the chart to change the detail.';
+    var node = el('div', 'modal');
+    node.id = 'chartModal';
+    node.innerHTML =
+      '<div class="sheet cform" role="dialog" aria-modal="true" aria-labelledby="cfTitle">' +
+      '<div class="sheet-head"><h2 id="cfTitle">' + esc(title) + '</h2>' +
+      '<button type="button" class="ghost icon" id="cfClose" aria-label="Close"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>' +
+      '<p class="cf-note">' + note + '</p>' + h +
+      '<p class="cf-err" id="cfErr" role="alert" hidden></p>' +
+      '<div class="cf-btns">' +
+      (custom ? '<button type="button" class="ghost danger" id="cfDel">Delete chart</button>' : '') +
+      (builtIn ? '<button type="button" class="ghost" id="cfReset">Reset</button>' : '') +
+      '<span class="sp"></span><button type="button" class="ghost" id="cfCancel">Cancel</button>' +
+      '<button type="button" class="ghost solid" id="cfSave">Save</button></div></div>';
+    document.body.appendChild(node);
+
+    function onKey(e) {
+      if (e.key !== 'Escape') return;
+      if (node.querySelector('.dd.open')) { closeDd(); return; }   // first Esc closes an open list
+      closeChartForm(true);
+    }
+    cf = { node: node, onKey: onKey, opener: opener };
+    document.addEventListener('keydown', onKey);
+    node.addEventListener('mousedown', function (e) { if (e.target === node) closeChartForm(true); });
+    wireDd();
+    $('#cfClose', node).addEventListener('click', function () { closeChartForm(true); });
+    $('#cfCancel', node).addEventListener('click', function () { closeChartForm(true); });
+    node.addEventListener('click', function (e) {
+      var b = e.target.closest('.cf-seg button');
+      if (!b) return;
+      Array.prototype.forEach.call(b.parentNode.children, function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+      if (!builtIn) refreshStack();
+    });
+
+    function showErr(msg) { var p = $('#cfErr', node); p.textContent = msg; p.hidden = !msg; }
+
+    // what the custom form currently holds
+    function chosen() {
+      var out = [], seen = {};
+      for (var i = 0; i < CUSTOM_SLOTS; i++) {
+        var k = $('#cfm' + i, node).value;
+        if (k === 'none' || !M[k] || seen[k]) continue;
+        seen[k] = 1;
+        out.push({ key: k, type: segValue(node, i) });
+      }
+      return out;
+    }
+    function canStack(list) {
+      return list.length > 1 && list.every(function (s) { return s.type === 'bar'; }) &&
+        list.every(function (s) { return M[s.key].fmt === M[list[0].key].fmt; });
+    }
+    function refreshStack() {
+      var list = chosen(), ok = canStack(list), box = $('#cfStack', node);
+      box.disabled = !ok;
+      if (!ok) box.checked = false;
+      $('#cfStackNote', node).textContent = ok ? 'Draw the bars on top of each other instead of side by side.'
+        : 'Needs two or more bars that share a kind of value (all money, or all counts).';
+      $('.cf-stack', node).classList.toggle('off', !ok);
+    }
+
+    if (builtIn) {
+      $('#cfReset', node).addEventListener('click', function () {
+        delete CS.type[builtIn.id]; saveCharts(); closeChartForm(true); drawChart(builtIn);
+      });
+      $('#cfSave', node).addEventListener('click', function () {
+        var map = {};
+        styleRows(builtIn).forEach(function (s, i) { var t = segValue(node, i); if (t !== s.type) map[s.key] = t; });
+        if (Object.keys(map).length) CS.type[builtIn.id] = map; else delete CS.type[builtIn.id];
+        saveCharts(); closeChartForm(true); drawChart(builtIn);
+      });
+    } else {
+      for (var j = 0; j < CUSTOM_SLOTS; j++) {
+        (function (j) {
+          $('#cfm' + j, node).addEventListener('change', function (e) {
+            if (e.target.value !== 'none') {   // start from the usual style for that metric
+              Array.prototype.forEach.call($('.cf-seg[data-i="' + j + '"]', node).children, function (b) {
+                b.setAttribute('aria-pressed', b.dataset.ty === defaultType(e.target.value) ? 'true' : 'false');
+              });
+            }
+            showErr(''); refreshStack();
+          });
+        })(j);
+      }
+      refreshStack();
+      if (custom) {
+        var armed = false, del = $('#cfDel', node);
+        del.addEventListener('click', function () {
+          if (!armed) { armed = true; del.textContent = 'Click again to delete'; return; }
+          CS.custom = CS.custom.filter(function (c) { return c.id !== custom.id; });
+          ['sel', 'view', 'all', 'type'].forEach(function (k) { delete CS[k][custom.id]; });
+          saveCharts(); closeChartForm(false); buildChartCards(); renderCharts();
+        });
+      }
+      $('#cfSave', node).addEventListener('click', function () {
+        var list = chosen();
+        if (!list.length) { showErr('Pick at least one metric.'); return; }
+        var kinds = []; list.forEach(function (s) { var f = M[s.key].fmt; if (kinds.indexOf(f) < 0) kinds.push(f); });
+        if (kinds.length > 2) { showErr('A chart can show at most two kinds of values (for example money and counts). Remove one metric.'); return; }
+        cfg.title = $('#cfName', node).value.trim() || 'Custom chart';
+        cfg.series = list;
+        cfg.stacked = !!($('#cfStack', node).checked && canStack(list));
+        if (isNew) CS.custom.push(cfg);
+        saveCharts(); closeChartForm(false); buildChartCards(); renderCharts();
+      });
+    }
+    var first = $('#cfName', node) || $('.cf-seg button', node);
+    if (first) first.focus();
   }
 
   /* ---------- Breakdown by campaign / ad group ---------- */

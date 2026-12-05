@@ -161,6 +161,16 @@ button.primary:disabled { opacity: .6; cursor: default; }
   flex-wrap: wrap;
 }
 .top-row h1 { font-size: 22px; font-weight: 600; }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.brand-mark {
+  flex: none; width: 40px; height: 40px;
+  display: grid; place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--card-edge);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.05);
+}
+.brand-svg { width: 22px; height: 22px; display: block; }
 .top-actions { display: flex; align-items: center; gap: 10px; }
 #updated::before {
   content: "";
@@ -483,8 +493,11 @@ button.ghost.icon svg { transition: transform .5s var(--ease); }
   border: 1.5px dashed var(--muted);
   background: var(--surface);
   color: var(--muted);
-  cursor: not-allowed;
+  cursor: pointer;
+  transition: color .25s var(--ease), border-color .25s var(--ease), transform .25s var(--ease);
 }
+.plus:hover { color: var(--ink); border-color: var(--ink); transform: scale(1.06); }
+.plus:active { transform: scale(.96); }
 .badge {
   margin-top: 4px;
   padding: 3px 10px;
@@ -593,3 +606,155 @@ html[data-theme="dark"] .switch input:checked + .track::after { background: #0e0
 /* ---------- Scorecards: compact unless compare mode is on ---------- */
 .cards:not(.cmp) .card { min-height: 0; justify-content: flex-start; gap: 10px; padding: 16px 18px; }
 .cards.cmp .card { min-height: 124px; }
+
+/* ---------- Chart title row, gear, drill controls ---------- */
+.chart-title { display: flex; align-items: center; gap: 8px; width: 100%; }
+.chart-title h3 { flex: 1 1 auto; min-width: 0; }
+.gear {
+  width: 30px; height: 30px;
+  display: inline-grid; place-items: center;
+  flex: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: color .2s var(--ease), border-color .2s var(--ease), background .2s var(--ease);
+}
+.gear:hover { color: var(--ink); border-color: var(--card-edge); background: var(--seg-bg); }
+.gear svg { transition: transform .5s var(--ease); }
+.gear:hover svg { transform: rotate(60deg); }
+
+/* Compact drill control, upper right of the card (same idea as the Xpress app) */
+.drill {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 1px;
+  background: var(--seg-bg);
+  border-radius: 8px;
+  padding: 2px;
+}
+.drill button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 5px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .2s var(--ease), color .2s var(--ease), transform .2s var(--ease), opacity .2s var(--ease);
+}
+.drill button:hover:not(:disabled):not([aria-pressed="true"]) { color: var(--ink); background: var(--surface); }
+.drill button:active:not(:disabled) { transform: scale(.94); }
+.drill button:disabled { opacity: .3; cursor: default; }
+.drill .dlab { text-align: left; color: var(--ink); padding-right: 6px; }
+.drill .dlab.auto { color: var(--muted); font-weight: 500; cursor: default; }
+.chart-title .gear { width: 26px; height: 26px; border-radius: 7px; }
+.chart-title .gear svg { width: 15px; height: 15px; }
+
+/* ---------- Chart settings popup ---------- */
+.cform { width: min(480px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; padding-bottom: 8px; }
+.cf-note { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+.cf-hint { margin: 2px 0 6px; color: var(--muted); font-size: 12.5px; }
+.cf-field {
+  display: grid; gap: 6px; margin-bottom: 16px;
+  font-size: 11px; color: var(--muted); font-weight: 500; letter-spacing: .04em; text-transform: uppercase;
+}
+.cf-field input, .cf-sel {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  background-color: var(--surface);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--r);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  transition: border-color .2s var(--ease), box-shadow .2s var(--ease);
+}
+.cf-sel {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding-right: 38px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ink) 50%),
+    linear-gradient(135deg, var(--ink) 50%, transparent 50%);
+  background-position: calc(100% - 20px) 17px, calc(100% - 15px) 17px;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+.cf-field input:hover, .cf-sel:hover { border-color: var(--edge-hover); }
+.cf-field input:focus, .cf-sel:focus { outline: 0; border-color: var(--ink); box-shadow: 0 0 0 4px var(--ring); }
+.srow { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; gap: 10px; margin-bottom: 10px; }
+.srow.plain { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; border-top: 1px solid var(--grid); margin: 0; }
+.srow.plain:first-of-type { border-top: 0; }
+.srow-n, .srow-l { font-size: 13px; color: var(--muted); }
+.srow-l { color: var(--ink); font-weight: 500; }
+.cf-seg button { min-width: 52px; }
+.cf-seg button[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); font-weight: 600; }
+.cf-stack { margin-top: 6px; }
+.cf-stack.off { opacity: .5; cursor: default; }
+.cf-stack.off .switch input { cursor: default; }
+.cf-err { margin: 10px 0 0; padding: 10px 12px; border-radius: var(--r); background: var(--err-bg); color: var(--err-ink); font-size: 13px; }
+.cf-btns { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 16px 0 12px; border-top: 1px solid var(--grid); }
+.cf-btns .sp { flex: 1; }
+.cf-btns button.ghost { padding: 0 16px; }
+.cf-btns button.ghost.solid { background: var(--ink); color: var(--on-ink); border-color: var(--ink); font-weight: 600; }
+.cf-btns button.ghost.solid:hover { background: var(--ink-hover); }
+.cf-btns button.ghost.danger { color: var(--down); }
+.cf-btns button.ghost.danger:hover { border-color: var(--down); }
+/* ---------- Dropdown (custom chart metric picker) ---------- */
+.dd { position: relative; min-width: 0; }
+.ddb {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; height: 40px; padding: 0 12px 0 14px;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--card-edge); border-radius: var(--r);
+  font: 500 14px/1 var(--font); text-align: left; cursor: pointer;
+  transition: border-color .2s var(--ease), box-shadow .2s var(--ease);
+}
+.ddb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ddb svg { flex: none; color: var(--muted); transition: transform .25s var(--ease), color .2s var(--ease); }
+.ddb:hover { border-color: var(--edge-hover); }
+.dd.open .ddb, .ddb:focus-visible { outline: 0; border-color: var(--ink); box-shadow: 0 0 0 4px var(--ring); }
+.dd.open .ddb svg { transform: rotate(180deg); color: var(--ink); }
+.ddl {
+  position: fixed; z-index: 200; box-sizing: border-box;
+  display: grid; align-content: start; gap: 1px;
+  padding: 4px; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface); border: 1px solid var(--card-edge); border-radius: 12px;
+  box-shadow: 0 12px 32px -8px rgba(0,0,0,.28);
+  opacity: 0; visibility: hidden; transform: translateY(-6px);
+  transition: opacity .18s var(--ease), transform .18s var(--ease), visibility .18s;
+}
+.ddl.up { transform: translateY(6px); }
+.ddl.open { opacity: 1; visibility: visible; transform: none; }
+.ddo {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; padding: 8px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink);
+  font: 500 13.5px/1.2 var(--font); text-align: left; cursor: pointer;
+  transition: background .15s var(--ease);
+}
+.ddo:hover, .ddo:focus-visible { outline: 0; background: var(--seg-bg); }
+.ddo > span { min-width: 0; overflow-wrap: anywhere; }
+.ddo .ddk { flex: none; opacity: 0; }
+.ddo.on { font-weight: 600; }
+.ddo.on .ddk { opacity: 1; }
+.ddo.none { color: var(--muted); }
+.sel-hidden { display: none !important; }
+.dd-sel .ddb { min-width: 170px; }
+.f .dd-sel .ddb { font-weight: 400; text-transform: none; letter-spacing: 0; }
+.panel .f.inline .dd-sel .ddb { min-width: 150px; height: 36px; }
+@media (max-width: 480px) {
+  .srow { grid-template-columns: minmax(0, 1fr) auto; }
+  .srow-n { grid-column: 1 / -1; margin-bottom: -4px; }
+  .cf-btns { flex-wrap: wrap; }
+}

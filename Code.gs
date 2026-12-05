@@ -181,6 +181,35 @@ function toIsoDate_(v, tz) {
 var NCOLS = 17;
 var COL_DATE = 1, COL_FREE = 13, COL_CAMPAIGN = 15, COL_ADGROUP = 16;
 
+/**
+ * NAME MATCHING
+ * Names coming from Ads Import are converted to the names used in Daily before
+ * matching. Keys are lower-case; values are exactly how they appear in Daily.
+ * Spaces and capitalisation are ignored automatically.
+ *
+ * If an Ads Import row still has a name that Daily has never used, it is NOT
+ * added (that would create duplicates). The Update message lists it so you can
+ * add a line here. A genuinely new ad group: add it to NEW_NAMES_ALLOWED.
+ */
+var CAMPAIGN_ALIASES = {
+  'broad audience sales pmax': 'Performance Max',
+  'broad audience sales search': 'Search'
+};
+var AD_GROUP_ALIASES = {
+  '1 - broad service focus': '1 - Broad',
+  '2 - specific service focus': '2 - Specific'
+};
+// Pairs "Campaign | Ad Group" (Daily names) that may be created even if Daily has no row for them yet
+var NEW_NAMES_ALLOWED = [
+  // 'Search | 3 - Remarketing'
+];
+
+function clean_(v) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); }
+function canonCampaign_(v) { var c = clean_(v); return CAMPAIGN_ALIASES[c.toLowerCase()] || c; }
+function canonAdGroup_(v) { var c = clean_(v); return AD_GROUP_ALIASES[c.toLowerCase()] || c; }
+function pairKey_(campaign, adGroup) { return (clean_(campaign) + '|' + clean_(adGroup)).toLowerCase(); }
+function keyOf_(date, campaign, adGroup) { return date + '|' + pairKey_(campaign, adGroup); }
+
 function syncFromAds_() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('Another update is running. Try again in a moment.');
@@ -196,35 +225,53 @@ function syncFromAds_() {
     var dst = ss.getSheetByName(SHEET_NAME);
     if (!dst) throw new Error('Tab "' + SHEET_NAME + '" was not found.');
 
-    // 1) Source rows
+    // 1) Source rows, with names converted to the Daily naming
     var srcRows = [];
     if (src.getLastRow() > 1) {
       src.getRange(2, 1, src.getLastRow() - 1, NCOLS).getValues().forEach(function (row) {
         var d = toIsoDate_(row[COL_DATE], tz);
         if (!d) return;
         row[COL_DATE] = d;
+        row[COL_CAMPAIGN] = canonCampaign_(row[COL_CAMPAIGN]);
+        row[COL_ADGROUP] = canonAdGroup_(row[COL_ADGROUP]);
         srcRows.push(row);
       });
     }
-    if (!srcRows.length) return { added: 0, updated: 0, unchanged: 0 };
+    var empty = { added: 0, updated: 0, unchanged: 0, skipped: 0, skippedNames: [] };
+    if (!srcRows.length) return empty;
 
     // 2) Current Daily rows
     var nDst = Math.max(dst.getLastRow() - 1, 0);
     var dstVals = nDst ? dst.getRange(2, 1, nDst, NCOLS).getValues() : [];
     var dstFormulas = nDst ? dst.getRange(2, 1, nDst, NCOLS).getFormulas() : [];
     var dstDates = dstVals.map(function (r) { return toIsoDate_(r[COL_DATE], tz); });
-    var dstKey = {};
+    var dstKey = {};          // date|campaign|adgroup -> row index
+    var knownPairs = {};      // every Campaign|Ad Group that Daily has ever used
+    var lastDataIdx = -1;
     dstVals.forEach(function (r, i) {
-      if (dstDates[i]) dstKey[keyOf_(dstDates[i], r[COL_CAMPAIGN], r[COL_ADGROUP])] = i;
+      if (!dstDates[i]) return;
+      lastDataIdx = i;
+      dstKey[keyOf_(dstDates[i], r[COL_CAMPAIGN], r[COL_ADGROUP])] = i;
+      knownPairs[pairKey_(r[COL_CAMPAIGN], r[COL_ADGROUP])] = true;
+    });
+    NEW_NAMES_ALLOWED.forEach(function (p) {
+      var parts = String(p).split('|');
+      knownPairs[pairKey_(parts[0], parts[1])] = true;
     });
 
-    // 3) Refresh matching rows, collect new ones
-    var updated = 0, unchanged = 0;
+    // 3) Refresh matching rows, collect new ones, skip unknown names
+    var updated = 0, unchanged = 0, skipped = 0;
+    var skippedNames = {};
     var toAdd = [];
     var dirty = false;
     srcRows.forEach(function (row) {
-      var k = keyOf_(row[COL_DATE], row[COL_CAMPAIGN], row[COL_ADGROUP]);
-      var i = dstKey[k];
+      var pk = pairKey_(row[COL_CAMPAIGN], row[COL_ADGROUP]);
+      if (!knownPairs[pk]) {
+        skipped++;
+        skippedNames[clean_(row[COL_CAMPAIGN]) + ' / ' + clean_(row[COL_ADGROUP])] = true;
+        return;
+      }
+      var i = dstKey[row[COL_DATE] + '|' + pk];
       if (i === undefined) { toAdd.push(row); return; }
 
       var cur = dstVals[i], changed = false;
@@ -241,69 +288,72 @@ function syncFromAds_() {
     });
 
     if (dirty && nDst) {
-      // write back only the values; cells that hold formulas are re-written with their formula
+      // write back; cells that hold formulas are re-written with their formula
       var out = dstVals.map(function (r, i) {
         return r.map(function (v, c) { return dstFormulas[i][c] ? dstFormulas[i][c] : v; });
       });
       dst.getRange(2, 1, nDst, NCOLS).setValues(out);
     }
 
-    // 4) Insert new rows in date order (newest first), without touching Free Booking
+    // 4) Insert new rows in date order (newest first)
     if (toAdd.length) {
       toAdd.sort(function (a, b) {
         if (a[COL_DATE] !== b[COL_DATE]) return a[COL_DATE] < b[COL_DATE] ? 1 : -1;
-        var ka = a[COL_CAMPAIGN] + '|' + a[COL_ADGROUP], kb = b[COL_CAMPAIGN] + '|' + b[COL_ADGROUP];
+        var ka = pairKey_(a[COL_CAMPAIGN], a[COL_ADGROUP]), kb = pairKey_(b[COL_CAMPAIGN], b[COL_ADGROUP]);
         return ka < kb ? -1 : ka > kb ? 1 : 0;
       });
 
-      // position (0-based, in the original Daily list) before which each new row goes
+      // position (0-based, original Daily list) before which each new row goes
       var groups = {};
       toAdd.forEach(function (row) {
-        var pos = nDst;
-        for (var i = 0; i < nDst; i++) {
+        var pos = lastDataIdx + 1;
+        for (var i = 0; i <= lastDataIdx; i++) {
           var d = dstDates[i];
           if (!d) continue;
           if (d < row[COL_DATE] ||
               (d === row[COL_DATE] &&
-               (String(dstVals[i][COL_CAMPAIGN]) + '|' + String(dstVals[i][COL_ADGROUP])) >
-               (row[COL_CAMPAIGN] + '|' + row[COL_ADGROUP]))) { pos = i; break; }
+               pairKey_(dstVals[i][COL_CAMPAIGN], dstVals[i][COL_ADGROUP]) >
+               pairKey_(row[COL_CAMPAIGN], row[COL_ADGROUP]))) { pos = i; break; }
         }
         (groups[pos] = groups[pos] || []).push(row);
       });
 
-      // go bottom-to-top so earlier positions stay valid
+      // bottom-to-top so earlier positions stay valid
       Object.keys(groups).map(Number).sort(function (a, b) { return b - a; }).forEach(function (pos) {
         var rows = groups[pos];
         var n = rows.length;
-        var atEnd = pos >= nDst;
-        var firstRow = pos + 2;                        // sheet row of the insertion point
-        var fmtSrc = atEnd ? (nDst ? nDst + 1 : null) : firstRow;
+        var insertAt = pos + 2;                         // sheet row where the new rows start
+        var lastRow = dst.getLastRow();
+        if (insertAt > lastRow) dst.insertRowsAfter(Math.max(lastRow, 1), n);
+        else dst.insertRowsBefore(insertAt, n);
 
-        if (atEnd) dst.insertRowsAfter(Math.max(dst.getLastRow(), 1), n);
-        else dst.insertRowsBefore(firstRow, n);
-
-        var target = dst.getRange(atEnd ? Math.max(dst.getLastRow() - n + 1, 2) : firstRow, 1, n, NCOLS);
-        if (fmtSrc) {
-          var srcRowNow = atEnd ? fmtSrc : fmtSrc + n;  // the old row got pushed down by n
-          dst.getRange(srcRowNow, 1, 1, NCOLS).copyTo(target, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+        var target = dst.getRange(insertAt, 1, n, NCOLS);
+        var tmplRow = pos <= lastDataIdx ? insertAt + n : (lastDataIdx >= 0 ? lastDataIdx + 2 : 0);
+        var tmplFormulas = [];
+        if (tmplRow) {
+          var tmpl = dst.getRange(tmplRow, 1, 1, NCOLS);
+          tmplFormulas = tmpl.getFormulas()[0];
+          // copies formats AND formulas (Week, CPM, CTR, Cost/Click adjust to the new row)
+          tmpl.copyTo(target, SpreadsheetApp.CopyPasteType.PASTE_NORMAL, false);
         }
-        target.setValues(rows.map(function (r) {
-          var copy = r.slice();
-          copy[COL_FREE] = '';                         // Free Booking is manual
-          return copy;
-        }));
+        // fill every column that is not a formula
+        for (var c = 0; c < NCOLS; c++) {
+          if (tmplFormulas[c]) continue;
+          dst.getRange(insertAt, c + 1, n, 1).setValues(rows.map(function (r) {
+            return [c === COL_FREE ? '' : r[c]];       // Free Booking is manual
+          }));
+        }
       });
     }
 
     SpreadsheetApp.flush();
-    return { added: toAdd.length, updated: updated, unchanged: unchanged };
+    return {
+      added: toAdd.length, updated: updated, unchanged: unchanged,
+      skipped: skipped, skippedNames: Object.keys(skippedNames)
+    };
   } finally {
     lock.releaseLock();
   }
-}
-
-function keyOf_(date, campaign, adGroup) {
-  return date + '|' + String(campaign || '').trim() + '|' + String(adGroup || '').trim();
 }
 
 /** Compares strings without bailing out at the first mismatch. */
