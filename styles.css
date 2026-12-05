@@ -727,13 +727,17 @@ html[data-theme="dark"] .switch input:checked + .track::after { background: #0e0
 .dd.open .ddb svg { transform: rotate(180deg); color: var(--ink); }
 .ddl {
   position: fixed; z-index: 200; box-sizing: border-box;
-  display: grid; align-content: start; gap: 1px;
-  padding: 4px; overflow-y: auto; overscroll-behavior: contain;
+  display: none; align-content: start; gap: 1px;
+  padding: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
   background: var(--surface); border: 1px solid var(--card-edge); border-radius: 12px;
   box-shadow: 0 12px 32px -8px rgba(0,0,0,.28);
   opacity: 0; visibility: hidden; transform: translateY(-6px);
   transition: opacity .18s var(--ease), transform .18s var(--ease), visibility .18s;
 }
+.ddl::-webkit-scrollbar { display: none; }
+.cform { scrollbar-width: none; }
+.cform::-webkit-scrollbar { display: none; }
+.ddl.show { display: grid; }
 .ddl.up { transform: translateY(6px); }
 .ddl.open { opacity: 1; visibility: visible; transform: none; }
 .ddo {

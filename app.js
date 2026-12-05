@@ -1142,7 +1142,7 @@
       d.classList.remove('open');
       l.classList.remove('open');
       d.querySelector('.ddb').setAttribute('aria-expanded', 'false');
-      setTimeout(function () { if (!d.classList.contains('open') && l.parentNode === document.body) d.appendChild(l); }, 220);
+      setTimeout(function () { if (!d.classList.contains('open')) { l.classList.remove('show'); if (l.parentNode === document.body) d.appendChild(l); } }, 220);
     });
   }
   /** Fixed-positioned list: opens upward when there is no room below, stays inside the screen */
@@ -1150,8 +1150,9 @@
     var b = d.querySelector('.ddb'), l = listOf(d), r = b.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight;
     if (l.parentNode !== document.body) document.body.appendChild(l);
     l._dd = d;
+    l.classList.add('show');
     var below = vh - r.bottom - 12, above = r.top - 12;
-    var up = below < 200 && above > below, room = Math.max(120, Math.min(300, up ? above : below));
+    var up = below < 200 && above > below, room = Math.max(120, Math.min(440, up ? above : below));
     l.style.minWidth = r.width + 'px';
     l.style.maxWidth = Math.min(440, vw - 24) + 'px';
     l.style.maxHeight = room + 'px';
@@ -1167,18 +1168,19 @@
     document.addEventListener('click', function (e) {
       var b = e.target.closest('.ddb'), o = e.target.closest('.ddo');
       if (b) {
-        var d = b.parentNode, open = !d.classList.contains('open');
-        closeDd(d);
-        d.classList.toggle('open', open);
-        b.setAttribute('aria-expanded', open ? 'true' : 'false');
-        if (open) {
+        var d = b.parentNode;
+        if (d.classList.contains('open')) { closeDd(); return; }   // clicking the button again closes it
+        closeDd();
+        d.classList.add('open');
+        b.setAttribute('aria-expanded', 'true');
+        {
           placeDd(d);
           var l = listOf(d);
           void l.offsetWidth;                       // let the browser see the closed state, so it fades in
           l.classList.add('open');
           var on = l.querySelector('.ddo.on');
           if (on) l.scrollTop = Math.max(0, on.offsetTop - l.clientHeight / 2 + on.offsetHeight / 2);
-        } else closeDd();
+        }
         return;
       }
       if (o) {
